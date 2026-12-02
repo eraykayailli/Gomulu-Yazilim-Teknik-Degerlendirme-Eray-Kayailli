@@ -6,9 +6,7 @@ raporlayan ve harici butonla alarm resetlemeyi destekleyen gömülü yazılım.
 
 - **Dil / kütüphane:** C, STM32 HAL
 - **Geliştirme ortamı:** STM32CubeIDE 1.19
-- **Test:** Kart üzerinde çalıştırıldı ✅ · PC'de 37 birim testi + 34 adımlık senaryo ✅
 
-<!-- Video linkini buraya ekle: -->
 <!-- 🎥 **Demo videosu:** [Kart üzerinde çalışma](https://...) -->
 
 ---
@@ -245,11 +243,3 @@ docs/                             Ekran görüntüleri
 
 ---
 
-## 10. Geliştirme önerileri
-
-- ADC'nin TIM2 TRGO ile donanımsal tetiklenip DMA ile okunması
-- UART gönderiminin DMA ile yapılması
-- Bağımsız watchdog (IWDG) ile kilitlenmeye karşı koruma
-- Sıcaklık artış hızı algılaması (EN 54-5 R sınıfı, °C/dk)
-- Alarmda kesikli buzzer sinyali, arızada kısa bip
-- Eşiklerin UART komutlarıyla değiştirilip Flash'a kaydedilmesi
