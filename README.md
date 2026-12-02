@@ -1,57 +1,61 @@
-# Yangın Algılama ve Alarm Kontrol Sistemi (STM32)
+# Yangın Algılama ve Alarm Kontrol Sistemi – STM32F411
 
-STM32F411VET6 (STM32F411E-DISCO) üzerinde, analog **duman** ve **sıcaklık** sensörlerini ADC ile okuyup sistemin
-**NORMAL / ALARM / FAULT** durumunu belirleyen, LED ve buzzer'ı GPIO ile süren, durumu UART'tan raporlayan ve
-harici butonla alarm resetlemeyi destekleyen gömülü yazılım. STM32 HAL kütüphanesi ile C dilinde yazılmıştır.
+STM32F411VET6 (**STM32F411E-DISCO**) üzerinde, analog **duman** ve **sıcaklık** sensörlerini ADC ile okuyan,
+sistemin **NORMAL / ALARM / FAULT** durumunu belirleyen, LED ve buzzer'ı GPIO ile süren, değerleri UART'tan
+raporlayan ve harici butonla alarm resetlemeyi destekleyen gömülü yazılım.
 
-> Donanım zorunlu değildir: `SENSOR_SIMULATION=1` modunda sensör verileri hazır bir senaryodan gelir.
-> Ayrıca karar mantığı donanımdan bağımsız olduğu için **PC üzerinde gcc ile test edilebilir** (bkz. §7).
+- **Dil / kütüphane:** C, STM32 HAL
+- **Geliştirme ortamı:** STM32CubeIDE 1.19
+- **Test:** Kart üzerinde çalıştırıldı ✅ · PC'de 37 birim testi + 34 adımlık senaryo ✅
+
+<!-- Video linkini buraya ekle: -->
+<!-- 🎥 **Demo videosu:** [Kart üzerinde çalışma](https://...) -->
 
 ---
 
-## 1. Gereksinim karşılama tablosu
+## 1. Gereksinimlerin karşılanması
 
-| Gereksinim | Karşılandığı yer |
-|---|---|
-| Duman/sıcaklık verilerinin ADC ile okunması | `sensors.c` – ADC1 IN1 (PA1) / IN8 (PB0), 8 örnek ortalaması |
-| Timer ile her 1 sn'de güncelleme | `main.c` `MX_TIM2_Init` (1 Hz) + `app.c` `HAL_TIM_PeriodElapsedCallback` |
-| Eşik değerlerine göre değerlendirme | `fire_alarm.c` `FireAlarm_Process`, eşikler `app_config.h` |
-| Normal / Alarm / Fault durumları | `SystemState_t`, öncelik ALARM > FAULT > NORMAL |
-| Art arda 3 ölçümde aşım → alarm | `ALARM_CONFIRM_COUNT = 3`, sensör başına ayrı sayaç |
-| Alarmda LED + buzzer (GPIO) | `app.c` `update_outputs` (PD14 kırmızı LED, PD15 buzzer, PD13 arıza LED'i, PD12 normal LED'i) |
-| Kopukluk / geçersiz veri → Fault | Geçerli gerilim penceresi + ADC hata kontrolü, 3 ardışık onay |
-| UART ile değer ve durum gönderimi | USART2 115200 8N1, her saniye bir satır + olay mesajları |
-| Harici butonla alarm reseti | PA0 (B1) EXTI + 200 ms debounce |
-| Koşul sürüyorsa alarmda kalma | `FireAlarm_RequestReset` → `RESET_REJECTED_ACTIVE` (histerezisli) |
+| Gereksinim | Çözüm | Dosya |
+|---|---|---|
+| Duman ve sıcaklık verisinin ADC ile okunması | ADC1 kanal 1 (PA1) ve kanal 8 (PB0), her okumada 8 örneğin ortalaması | `sensors.c` |
+| Her 1 saniyede güncelleme | TIM2 güncelleme kesmesi, 1 Hz | `main.c`, `app.c` |
+| Eşik değerlerine göre değerlendirme | Sıcaklık ≥ 57,0 °C veya duman ≥ %30 | `fire_alarm.c`, `app_config.h` |
+| Normal / Alarm / Fault durumları | Durum makinesi, öncelik: ALARM > FAULT > NORMAL | `fire_alarm.c` |
+| Yanlış alarm önleme: 3 ardışık ölçüm | Sensör başına ardışık aşım sayacı; eşik altı bir ölçüm sayacı sıfırlar | `fire_alarm.c` |
+| Alarmda LED ve buzzer (GPIO) | Kırmızı LED (PD14) + buzzer çıkışı (PD15) | `app.c` |
+| Kopukluk / geçersiz veri → Fault | Geçerli gerilim penceresi dışı veya ADC hatası, 3 ardışık ölçümde onay | `fire_alarm.c`, `sensors.c` |
+| Değerlerin ve durumun UART ile gönderimi | USART2, 115200 8N1, her saniye bir satır + olay mesajları | `app.c` |
+| Butonla alarm reseti, koşul sürüyorsa alarmda kalma | PA0 kesmesi + 200 ms debounce; koşul sürüyorsa reset reddedilir | `app.c`, `fire_alarm.c` |
 
 ---
 
 ## 2. Yazılım mimarisi
 
 ```
-┌───────────────────────────────────────────────────────────────┐
-│ main.c            HAL_Init, saat, MX_xxx_Init, while(1) App_Loop │
-├───────────────────────────────────────────────────────────────┤
-│ app.c             Zamanlama bayrakları, GPIO çıkışları, UART,   │
-│                   buton, simülasyon/ADC seçimi                  │
-├──────────────────────────────┬────────────────────────────────┤
-│ sensors.c  (HAL ADC)         │ sim_scenario.c (test verisi)    │
-├──────────────────────────────┴────────────────────────────────┤
-│ fire_alarm.c      SAF C - durum makinesi, filtreler, fault,     │
-│                   reset mantığı. HAL çağrısı YOK → PC'de test   │
-└───────────────────────────────────────────────────────────────┘
+┌───────────────────────────────────────────────────────────┐
+│ main.c        CubeMX üretimi: saat, çevre birimi init,      │
+│               App_Init() ve while(1) { App_Loop(); }        │
+├───────────────────────────────────────────────────────────┤
+│ app.c         Uygulama: zamanlama bayrakları, LED/buzzer,   │
+│               UART raporu, reset butonu                     │
+├───────────────────────────┬───────────────────────────────┤
+│ sensors.c  (HAL ADC)      │ sim_scenario.c (simüle veri)   │
+├───────────────────────────┴───────────────────────────────┤
+│ fire_alarm.c  Karar mantığı: durum makinesi, filtreler,     │
+│               fault tespiti, reset. HAL çağrısı YOK.        │
+└───────────────────────────────────────────────────────────┘
 ```
 
 **Tasarım kararları**
 
-- **Katmanlı yapı:** Karar mantığı (`fire_alarm.c`) donanıma dokunmaz. Bu sayede birim testlenebilir, başka bir
-  MCU'ya taşınabilir ve hatalar donanımdan bağımsız ayıklanabilir.
-- **Kesmeler kısa tutulur:** TIM2 ve buton kesmeleri yalnızca `volatile` bir bayrak set eder. ADC okuma,
-  hesaplama ve UART gönderimi ana döngüde yapılır. Kesme içinde bloklayan UART/ADC çağrısı yapılmaz.
-- **Boşta uyku:** İş yokken `__WFI()` ile CPU bir sonraki kesmeye kadar uyur.
-- **Kayan nokta yok:** Sıcaklık 0,1 °C biriminde tamsayı (`int16_t temp_dC`) tutulur. newlib-nano `printf`
-  float desteklemediği için bu hem bellek hem de taşınabilirlik açısından avantajlıdır.
-- **Sihirli sayı yok:** Tüm eşik ve parametreler `app_config.h` içindedir.
+- **Donanımdan bağımsız çekirdek:** `fire_alarm.c` hiçbir HAL fonksiyonu çağırmaz, sadece ham ADC değerlerini
+  alıp durumu hesaplar. Bu sayede aynı dosya PC'de gcc ile birim testine tabi tutulabilir ve başka bir MCU'ya
+  değişiklik yapmadan taşınabilir.
+- **Kısa kesmeler:** TIM2 ve buton kesmeleri yalnızca `volatile` bir bayrak set eder. ADC okuma, hesaplama ve
+  UART gönderimi ana döngüde yapılır; kesme içinde bloklayan çağrı yoktur.
+- **Boşta uyku:** Yapılacak iş yokken `__WFI()` ile işlemci bir sonraki kesmeye kadar uyur.
+- **Kayan nokta yok:** Sıcaklık 0,1 °C biriminde tamsayı (`int16_t`) tutulur.
+- **Merkezi ayarlar:** Tüm eşik ve parametreler `app_config.h` içindedir; kodda sihirli sayı yoktur.
 
 ---
 
@@ -60,177 +64,192 @@ harici butonla alarm resetlemeyi destekleyen gömülü yazılım. STM32 HAL küt
 ```mermaid
 stateDiagram-v2
     [*] --> NORMAL
-    NORMAL --> ALARM : sıcaklık VEYA duman eşiği\n3 ardışık ölçüm aşıldı
-    NORMAL --> FAULT : bir sensör 3 ardışık\ngeçersiz veri verdi
-    FAULT --> NORMAL : arızalı sensör 3 ardışık\ngeçerli veri verdi
-    FAULT --> ALARM : sağlam sensör 3 ardışık\neşik aştı
-    ALARM --> ALARM : buton + koşul sürüyor\n(reset reddedilir)
-    ALARM --> NORMAL : buton + koşul yok
-    ALARM --> FAULT : buton + koşul yok\n+ arıza devam ediyor
+    NORMAL --> ALARM : eşik 3 ardışık ölçümde aşıldı
+    NORMAL --> FAULT : sensör 3 ardışık geçersiz veri
+    FAULT --> NORMAL : sensör 3 ardışık geçerli veri
+    FAULT --> ALARM : sağlam sensör 3 ardışık eşik aştı
+    ALARM --> ALARM : buton, koşul sürüyor (reset reddedilir)
+    ALARM --> NORMAL : buton, koşul yok
+    ALARM --> FAULT : buton, koşul yok, arıza sürüyor
 ```
 
-- **ALARM kilitlidir (latched):** Değerler normale dönse bile sistem alarmda kalır; yalnızca butonla çıkılır.
-  Yangın panellerinde olayın gözden kaçmaması için standart davranıştır.
-- **Öncelik ALARM > FAULT:** Bir sensör arızalıyken diğeri yangın tespit ederse alarm verilir.
-- **FAULT otomatik temizlenir:** Sensör tekrar sağlıklı veri verdiğinde (3 ardışık) kendiliğinden kalkar.
-- **Reset sonrası:** Sayaçlar sıfırlanır; yeni alarm için tekrar 3 ardışık aşım gerekir.
+- **ALARM kilitlidir:** Sensörler normale dönse bile sistem alarmda kalır; yalnızca butonla çıkılır.
+- **ALARM, FAULT'tan önceliklidir:** Bir sensör arızalıyken diğeri yangın algılarsa alarm verilir.
+- **FAULT kendiliğinden temizlenir:** Arızalı sensör 3 ardışık geçerli veri verince kalkar.
+- **Reset sonrası:** Sayaçlar sıfırlanır; yeni alarm için yeniden 3 ardışık aşım gerekir.
 
 ---
 
-## 4. Eşik değerleri ve gerekçeleri
+## 4. Eşik değerleri
 
 | Parametre | Değer | Gerekçe |
 |---|---|---|
-| Sıcaklık alarm eşiği | **57,0 °C** | EN 54-5 A1 sınıfı sabit sıcaklık dedektörlerinin tipik tepki sıcaklığı (54–65 °C) |
-| Sıcaklık reset (histerezis) | 54,0 °C | Eşik etrafında salınan değerin reset sonrası hemen tekrar alarm üretmesini engeller |
-| Duman alarm eşiği | **%30** | Normalize edilmiş duman seviyesi (temiz hava ≈ %5–10) |
-| Duman reset (histerezis) | %25 | Aynı sebep |
-| Alarm onayı | 3 ardışık ölçüm (3 sn) | Gereksinim; tek seferlik gürültü/sıçramaya karşı |
-| Fault onayı / çıkışı | 3 / 3 ardışık ölçüm | Tek bir bozuk ölçümle gereksiz arıza bildirimi yapılmaz |
+| Sıcaklık alarm eşiği | **57,0 °C** | EN 54-5 A1 sınıfı sabit sıcaklık dedektörlerinin tipik tepki sıcaklığı |
+| Sıcaklık reset eşiği | 54,0 °C | Histerezis: eşik çevresinde salınan değer reset sonrası hemen yeniden alarm üretmez |
+| Duman alarm eşiği | **%30** | Temiz hava ≈ %5–10 |
+| Duman reset eşiği | %25 | Histerezis |
+| Alarm onayı | 3 ardışık ölçüm (3 s) | Tek seferlik gürültüye karşı filtre |
+| Fault onayı / çıkışı | 3 / 3 ardışık ölçüm | Tek bozuk ölçümle arıza bildirilmez |
 
 ### Sensör modelleri ve geçerli aralıklar
 
-| Sensör | Kabul edilen model | Dönüşüm | Geçerli pencere | Pencere dışı anlamı |
-|---|---|---|---|---|
-| Sıcaklık (**PB0**) | TMP36 tipi: 500 mV + 10 mV/°C | `T(0,1°C) = mV − 500` | 100–2000 mV (−40…150 °C) | < 100 mV: kablo kopuk / GND kısa; > 2000 mV: VCC kısa |
-| Duman (**PA1**) | Analog çıkışlı (örn. MQ-2 + bölücü) | 300 mV = %0, 3000 mV = %100 | 150–3150 mV | Kopukluk / kısa devre |
+| Sensör | Kabul edilen model | Dönüşüm | Geçerli aralık |
+|---|---|---|---|
+| Sıcaklık (PB0) | TMP36 tipi: 500 mV + 10 mV/°C | `T [0,1 °C] = mV − 500` | 100–2000 mV (−40…150 °C) |
+| Duman (PA1) | Analog çıkışlı (ör. MQ-2 + gerilim bölücü) | 300 mV = %0, 3000 mV = %100 | 150–3150 mV |
 
-**"Live-zero" yaklaşımı:** Normal çalışmada sensör çıkışı hiçbir zaman tam 0 V veya tam 3,3 V olmaz. Her analog girişe
-~100 kΩ pull-down direnç konduğunda kablo koptuğunda giriş 0 V'a düşer ve geçerli pencerenin dışına çıkar → FAULT.
-Ayrıca ADC zaman aşımı/HAL hatası da geçersiz veri sayılır.
+Normal çalışmada sensör çıkışı hiçbir zaman tam 0 V veya 3,3 V olmaz. Analog girişe konan ~100 kΩ pull-down
+direnç sayesinde kopan kablo 0 V okunur ve geçerli aralığın dışına düşer → **FAULT**. VCC'ye kısa devre 3,3 V
+okunur → **FAULT**. ADC zaman aşımı da geçersiz veri sayılır.
 
 ---
 
-## 5. Donanım ve çevre birimi konfigürasyonu (STM32F411E-DISCO)
+## 5. Donanım ve çevre birimi konfigürasyonu
 
-Kart üzerinde başka bir donanıma bağlı pinler sensör/çıkış için kullanılmadı: PA4 = ses DAC'ı, PA5–PA7 = jiroskop (SPI1),
-PC3 = mikrofon, PB6/PB9 = e-pusula (I2C1).
-
-### Pin tablosu
+### Pin tablosu (STM32F411E-DISCO)
 
 | Pin | Kart üzerinde | İşlev | Mod |
 |---|---|---|---|
-| PA1 | P1 konnektörü | Duman sensörü | ADC1_IN1, analog |
-| PB0 | P1 konnektörü | Sıcaklık sensörü | ADC1_IN8, analog |
-| PA2 / PA3 | P1 konnektörü | USART2 TX / RX → harici USB-TTL çevirici | AF7 |
-| PD12 | Yeşil LD4 | NORMAL durum göstergesi | Çıkış, push-pull |
-| PD13 | Turuncu LD3 | Arıza (fault) LED'i | Çıkış, push-pull |
-| PD14 | Kırmızı LD5 | Alarm LED'i | Çıkış, push-pull |
-| PD15 | Mavi LD6 + P2 konnektörü | Buzzer (mavi LED buzzer'ın durumunu gösterir; harici aktif buzzer NPN transistörle bağlanır) | Çıkış, push-pull |
-| PA0 | Mavi B1 butonu | Alarm reset (aktif-yüksek, kartta pull-down var) | EXTI0, yükselen kenar |
-
-> **UART notu:** Bu karttaki ST-LINK/V2'de sanal COM portu yoktur. UART çıktısını görmek için 3,3 V
-> USB-TTL çevirici (CP2102, CH340, FT232) kullanılır: çeviricinin **RX → PA2**, **TX → PA3**, **GND → GND**.
-> Çevirici yoksa durum kart üzerindeki LED'lerden izlenebilir ve değişkenler STM32CubeIDE'nin
-> *Live Expressions* penceresinden (ör. `s_alarm`) canlı okunabilir.
+| PA1 | P1 konnektörü | Duman sensörü | ADC1_IN1 |
+| PB0 | P1 konnektörü | Sıcaklık sensörü | ADC1_IN8 |
+| PA2 / PA3 | P1 konnektörü | USART2 TX / RX → USB-TTL çevirici | AF7 |
+| PD12 | Yeşil LED (LD4) | NORMAL göstergesi | GPIO çıkış |
+| PD13 | Turuncu LED (LD3) | Arıza (FAULT) göstergesi | GPIO çıkış |
+| PD14 | Kırmızı LED (LD5) | Alarm göstergesi | GPIO çıkış |
+| PD15 | Mavi LED (LD6) | Buzzer çıkışı (mavi LED buzzer durumunu gösterir) | GPIO çıkış |
+| PA0 | Mavi buton (B1) | Alarm reset (aktif-yüksek) | EXTI0, yükselen kenar |
 
 ### Çevre birimleri
 
 | Birim | Ayar |
 |---|---|
-| Saat | HSI 16 MHz → PLL (M=16, N=200, P=2) → **SYSCLK 100 MHz**, APB1 50 MHz, APB2 100 MHz, Flash 3 WS, VOS Scale 1 |
-| ADC1 | 12 bit, tek kanal, yazılım tetiklemeli, ön bölücü PCLK2/4 (25 MHz), örnekleme 480 çevrim |
-| TIM2 | Timer saati 100 MHz; Prescaler 9999, Period 9999 → 100 MHz / 10000 / 10000 = **1 Hz** güncelleme kesmesi |
-| USART2 | 115200 baud, 8N1, akış kontrolü yok |
-| NVIC | TIM2 öncelik 1, EXTI0 öncelik 2, SysTick (HAL) |
+| Saat | HSI 16 MHz → PLL (M=16, N=200, P=2) → **SYSCLK 100 MHz**; APB1 50 MHz, APB2 100 MHz |
+| TIM2 | Timer saati 100 MHz; Prescaler 9999, Period 9999 → 100 MHz / 10 000 / 10 000 = **1 Hz** |
+| ADC1 | 12 bit, tek dönüşüm, yazılım tetiklemeli; PCLK2/4 = 25 MHz; örnekleme 480 çevrim |
+| USART2 | 115200 baud, 8 bit, parity yok, 1 stop bit |
+| NVIC | TIM2 global kesmesi ve EXTI line0 kesmesi etkin |
 
-### LED'lerle durum okuma (UART olmadan)
+> **Not:** Bu karttaki ST-LINK/V2'de sanal COM portu yoktur. UART çıktısı için 3,3 V USB-TTL çevirici
+> kullanılır: çevirici **RX → PA2**, **TX → PA3**, **GND → GND**.
+>
+> Proje kart seçici (Board Selector) ile oluşturulduğundan `main.c` içinde kartın ses, USB ve MEMS pinlerine ait
+> varsayılan GPIO ayarları da bulunur. Uygulama bu birimleri kullanmaz; kullanılan pinlerle çakışma yoktur.
+
+### Durum göstergeleri
 
 | Durum | Yeşil PD12 | Turuncu PD13 | Kırmızı PD14 | Mavi PD15 (buzzer) |
-|---|---|---|---|---|
+|---|:---:|:---:|:---:|:---:|
 | NORMAL | ● | | | |
 | FAULT | | ● | | |
-| ALARM | | (arıza varsa ●) | ● | ● |
+| ALARM | | ● (arıza varsa) | ● | ● |
 
 ---
 
-## 6. UART çıktı formatı
+## 6. UART çıktısı
 
-Terminal: 115200 baud, 8N1 (PuTTY, Tera Term veya STM32CubeIDE konsolu).
+Terminal ayarı: **115200 baud, 8N1**. Her saniye bir satır gönderilir:
 
 ```
-=== Fire Detection & Alarm Control System ===
-Mode: SIMULATION (sensor data from sim_scenario.c)
-Thresholds: TEMP>=57.0C SMOKE>=30% confirm=3 samples
-
-[    9s] TEMP=25.0C(raw=931) SMOKE=45%(raw=1880) STATE=NORMAL CNT[T=0 S=2] FLT[T=0 S=0]
 [   10s] TEMP=25.0C(raw=931) SMOKE=45%(raw=1880) STATE=ALARM CNT[T=0 S=3] FLT[T=0 S=0]
 >>> STATE CHANGE: NORMAL -> ALARM
 >>> RESET REJECTED: alarm condition still active
 ```
 
-`CNT` = ardışık eşik aşım sayaçları, `FLT` = sensör arıza bayrakları.
+| Alan | Anlamı |
+|---|---|
+| `TEMP`, `SMOKE` | Fiziksel değer ve ham ADC değeri; geçersiz veride `INVALID` |
+| `STATE` | Sistem durumu |
+| `CNT[T S]` | Sıcaklık / duman için ardışık eşik aşım sayacı (3'te alarm) |
+| `FLT[T S]` | Sensör arıza bayrakları (0 = sağlam, 1 = arızalı) |
+
+Olay mesajları: `STATE CHANGE`, `RESET ACCEPTED`, `RESET REJECTED`, `RESET IGNORED`.
 
 ---
 
-## 7. Derleme ve çalıştırma
+## 7. Çalıştırma
 
-### A) PC'de test (donanım gerekmez)
+### A) Kart üzerinde (STM32CubeIDE)
+
+1. *File → Import → General → Existing Projects into Workspace* → `firmware` klasörünü seç → **Finish**
+2. *Project → Build Project*
+3. Kartı ST-LINK USB'sinden bağla → *Run → Run As → STM32 C/C++ Application*
+4. USB-TTL çeviricinin COM portunu 115200 baud ile bir terminalde aç.
+
+**Çalışma modu** `firmware/Core/Inc/app_config.h` içinden seçilir:
+
+| Ayar | Değer | Davranış |
+|---|---|---|
+| `SENSOR_SIMULATION` | 1 | Sensör verisi `sim_scenario.c` tablosundan gelir (34 s'lik senaryo, döngüsel) |
+| | 0 | Gerçek ADC okuması (PA1, PB0) |
+| `SIM_AUTO_BUTTON` | 1 | Simülasyonda reset butonuna senaryo da basar: donanımsız tam demo |
+| | 0 | Reset yalnızca fiziksel mavi butonla yapılır |
+
+### B) Bilgisayarda (donanım gerekmez)
+
+Karar mantığı donanımdan bağımsız olduğu için PC'de gcc ile test edilebilir
+(Linux/macOS veya Windows'ta MSYS2/MinGW):
 
 ```bash
 cd host_sim
-make test     # 10 test grubu, 37 kontrol
-make sim      # 34 adımlık senaryo: her adımda beklenen durum doğrulanır
+make test   # 10 test grubu, 37 kontrol
+make sim    # 34 adımlık senaryo, her adımda beklenen durum doğrulanır
 ```
 
-Simülasyon senaryosu sırayla şunları gösterir: tek seferlik sıçramanın alarm üretmemesi, 2 aşımın yetmemesi,
-3 ardışık duman → ALARM, koşul sürerken reset reddi, alarm kilidi, kabul edilen reset, sensör kopukluğu → FAULT,
-arıza varken alarm önceliği, sensörün geri gelmesi, histerezis nedeniyle reset reddi, VCC kısa devresi → FAULT.
-
-### B) STM32CubeIDE ile
-
-1. *File → New → STM32 Project → Board Selector → STM32F411E-DISCO*. "Initialize all peripherals with
-   their default mode?" sorusuna **No** de (aksi halde jiroskop, ses, USB gibi gereksiz birimler açılır).
-2. `.ioc` dosyasında §5'teki ayarları yap (ADC1 IN1 + IN8, TIM2 + global interrupt, USART2 asenkron,
-   PD12–PD15 GPIO_Output, PA0 GPIO_EXTI0 + EXTI line0 interrupt, saat 100 MHz) ve *Generate Code*.
-3. Bu depodaki `firmware/Core/Inc` ve `firmware/Core/Src` dosyalarını projedeki `Core/` altına kopyala
-   (`syscalls.c` ve `system_stm32f4xx.c` hariç, IDE bunları zaten üretir).
-4. Simülasyon için `app_config.h` içinde `SENSOR_SIMULATION` 1, gerçek sensörler için 0.
-5. *Build* → *Run*. Terminali USB-TTL çeviricinin COM portuna 115200 baud ile bağla.
-
-### C) Komut satırından (arm-none-eabi-gcc)
-
-```bash
-cd firmware
-./get_drivers.sh      # ST HAL + CMSIS'i indirir (bir kez)
-make SIM=1            # simülasyon modu   → build/fire_alarm.elf / .bin
-make SIM=0            # gerçek ADC modu
-make flash            # st-flash ile yükleme
-```
-
-Doğrulanmış derleme sonucu (arm-none-eabi-gcc 15.2, `-Os`): Flash ≈ 13 KB (%2,5), RAM ≈ 2,2 KB (%1,7),
-uygulama kodunda derleyici uyarısı yok (`-Wall -Wextra`).
+Senaryo sırayla şunları doğrular: tek seferlik sıçramada alarm olmaması, 2 aşımın yetmemesi, 3 ardışık
+aşımda alarm, koşul sürerken resetin reddedilmesi, alarm kilidi, kabul edilen reset, sensör kopukluğunda
+FAULT, arıza varken alarm önceliği, arızadan otomatik çıkış, histerezis nedeniyle reset reddi, VCC'ye kısa
+devrede FAULT.
 
 ---
 
-## 8. Dosya yapısı
+## 8. Test sonuçları
+
+| Test | Sonuç |
+|---|---|
+| PC birim testleri (`make test`) | 37 / 37 başarılı |
+| PC senaryo simülasyonu (`make sim`) | 34 / 34 adım beklenen durumda |
+| Kart üzerinde simülasyon modu | Tüm durum geçişleri UART ve LED'lerden doğrulandı |
+| Kart üzerinde fiziksel buton | Reddedilen, kabul edilen ve yok sayılan reset doğrulandı |
+| Bellek kullanımı (`-Os`) | Flash ≈ 13,4 KB (%2,6), RAM ≈ 2,2 KB (%1,7) |
+
+<!-- Ekran görüntülerini aşağıya ekle. Dosya adlarını docs/ klasöründekilerle aynı yaz. -->
+
+### Kart üzerinde UART çıktısı: fiziksel butonla reset testi
+
+![Fiziksel buton testi 1](docs/hw_manual_button_1.png)
+![Fiziksel buton testi 2](docs/hw_manual_button_2.png)
+
+### Kart üzerinde UART çıktısı: otomatik senaryo
+
+![Otomatik senaryo 1](docs/hw_auto_demo_1.png)
+![Otomatik senaryo 2](docs/hw_auto_demo_2.png)
+
+---
+
+## 9. Dosya yapısı
 
 ```
-firmware/
-  Core/Inc/app_config.h        Tüm eşik ve parametreler
-  Core/Inc/fire_alarm.h        Karar mantığı arayüzü
-  Core/Src/fire_alarm.c        Durum makinesi, filtreler, fault, reset (donanımdan bağımsız)
-  Core/Src/sensors.c           ADC okuma (HAL)
-  Core/Src/sim_scenario.c      Donanımsız test senaryosu
-  Core/Src/app.c               Uygulama: zamanlama, GPIO, UART, buton
-  Core/Src/main.c              CubeMX yapısında başlangıç ve çevre birimi init
-  Core/Src/stm32f4xx_it.c      Kesme vektörleri
-  Core/Src/stm32f4xx_hal_msp.c Pin/saat/NVIC alt seviye ayarları
-  Core/Startup/                Başlangıç (startup) dosyası
-  STM32F411VETX_FLASH.ld       Linker script
-  Makefile, get_drivers.sh
-host_sim/
-  test_fire_alarm.c            Birim testleri
-  host_sim.c                   Senaryo simülasyonu
+firmware/                         STM32CubeIDE projesi
+  FireAlarm.ioc                   CubeMX çevre birimi konfigürasyonu
+  Core/Inc/app_config.h           Eşik ve parametreler
+  Core/Inc/fire_alarm.h           Karar mantığı arayüzü
+  Core/Src/fire_alarm.c           Durum makinesi, filtreler, fault, reset
+  Core/Src/sensors.c              ADC okuma
+  Core/Src/sim_scenario.c         Simülasyon senaryosu
+  Core/Src/app.c                  Uygulama katmanı
+  Core/Src/main.c                 Başlangıç ve çevre birimi init (CubeMX)
+  Core/Src/stm32f4xx_it.c         Kesme servis rutinleri
+host_sim/                         PC testleri (birim test + senaryo)
+docs/                             Ekran görüntüleri
 ```
 
 ---
 
-## 9. Geliştirme önerileri
+## 10. Geliştirme önerileri
 
-- ADC'yi TIM2 TRGO ile donanımsal tetikleyip DMA ile okumak (CPU yükü sıfıra yakın).
-- UART gönderimini DMA/kesme tabanlı yapıp ana döngüyü hiç bloklamamak.
-- Bağımsız watchdog (IWDG): yazılım kilitlenirse sistemin kendini yeniden başlatması (yangın sistemleri için önemli).
-- Sıcaklık artış hızı (rate-of-rise, °C/dk) algılaması (EN 54-5 R sınıfı).
-- Alarm sırasında buzzer'ı kesikli (ör. 1 Hz) sürmek, fault için kısa bip.
-- Eşiklerin UART komutlarıyla çalışma anında değiştirilip Flash'a kaydedilmesi.
+- ADC'nin TIM2 TRGO ile donanımsal tetiklenip DMA ile okunması
+- UART gönderiminin DMA ile yapılması
+- Bağımsız watchdog (IWDG) ile kilitlenmeye karşı koruma
+- Sıcaklık artış hızı algılaması (EN 54-5 R sınıfı, °C/dk)
+- Alarmda kesikli buzzer sinyali, arızada kısa bip
+- Eşiklerin UART komutlarıyla değiştirilip Flash'a kaydedilmesi
