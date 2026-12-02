@@ -7,7 +7,7 @@
 #endif
 
 #ifndef SIM_AUTO_BUTTON
-#define SIM_AUTO_BUTTON             0
+#define SIM_AUTO_BUTTON             1
 #endif
 
 
