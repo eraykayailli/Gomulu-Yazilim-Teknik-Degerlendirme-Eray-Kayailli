@@ -7,7 +7,7 @@ raporlayan ve harici butonla alarm resetlemeyi destekleyen gömülü yazılım.
 - **Dil / kütüphane:** C, STM32 HAL
 - **Geliştirme ortamı:** STM32CubeIDE 1.19
 
-<!-- 🎥 **Demo videosu:** [Kart üzerinde çalışma](https://...) -->
+ **Demo videosu:** [Kart üzerinde çalışma](https://drive.google.com/file/d/1XONCnxdqSrslyoavSDPFJG0pL9bwO18Q/view?usp=sharing)
 
 ---
 
