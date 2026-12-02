@@ -1,0 +1,10 @@
+# STM32CubeIDE derleme ciktilari
+firmware/Debug/
+firmware/Release/
+*.launch
+
+# PC test ciktilari
+host_sim/host_sim
+host_sim/test_fire_alarm
+*.exe
+*.o
